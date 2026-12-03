@@ -28,33 +28,35 @@ jobs:
           & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TS_KEY" --hostname="github-rdp-pc" --unattended
           Start-Sleep -Seconds 4
 
-      - name: Enable Built-in RDP
+      - name: Enable RDP with NLA
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $secPass = ConvertTo-SecureString "AliCloudPC@2026" -AsPlainText -Force
-          New-LocalUser -Name "cloudpc" -Password $secPass -FullName "Cloud PC" -PasswordNeverExpires -AccountNeverExpires -ErrorAction SilentlyContinue | Out-Null
-          Set-LocalUser -Name "cloudpc" -Password $secPass -PasswordNeverExpires $true -ErrorAction SilentlyContinue | Out-Null
-          Add-LocalGroupMember -Group "Administrators" -Member "cloudpc" -ErrorAction SilentlyContinue | Out-Null
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "cloudpc" -ErrorAction SilentlyContinue | Out-Null
-          Set-LocalUser -Name "runneradmin" -Password $secPass -ErrorAction SilentlyContinue | Out-Null
-          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "runneradmin" -ErrorAction SilentlyContinue | Out-Null
-          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v ForceGuest /t REG_DWORD /d 0 /f | Out-Null
+          net user cloudpc "AliCloudPC@2026" /add /y
+          net user cloudpc "AliCloudPC@2026" /active:yes
+          net localgroup Administrators cloudpc /add
+          net localgroup "Remote Desktop Users" cloudpc /add
+          Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+          $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
+          $ok = $ctx.ValidateCredentials("cloudpc", "AliCloudPC@2026")
+          Write-Host "Credential Check: $ok"
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v LmCompatibilityLevel /t REG_DWORD /d 3 /f | Out-Null
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v RestrictReceivingNTLMTraffic /t REG_DWORD /d 0 /f | Out-Null
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f | Out-Null
-          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f | Out-Null
-          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 1 /f | Out-Null
-          reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v UserAuthentication /t REG_DWORD /d 0 /f | Out-Null
-          reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v fPromptForPassword /t REG_DWORD /d 0 /f | Out-Null
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 1 /f | Out-Null
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 2 /f | Out-Null
+          reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v UserAuthentication /t REG_DWORD /d 1 /f | Out-Null
           New-NetFirewallRule -DisplayName "RDP-TCP-3389" -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
           New-NetFirewallRule -DisplayName "RDP-UDP-3389" -Direction Inbound -Protocol UDP -LocalPort 3389 -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
           netsh advfirewall firewall set rule group="remote desktop" new enable=Yes | Out-Null
-          Set-Service -Name TermService -StartupType Automatic
-          Restart-Service -Name TermService -Force
+          Stop-Service -Name TermService -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Start-Service -Name TermService
           Start-Sleep -Seconds 3
           $ip = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
-          $bdy = @{ title = "Windows RDP Ready"; body = "IP:$ip" } | ConvertTo-Json
+          $bdy = @{ title = "Windows RDP Ready"; body = "IP:$ip OK:$ok" } | ConvertTo-Json
           Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/issues" -Method Post -Headers $hdr -Body $bdy -ContentType "application/json" | Out-Null
           $m = [int]"${{ github.event.inputs.duration }}"
           if ($m -le 0) { $m = 180 }
