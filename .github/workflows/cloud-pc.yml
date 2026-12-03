@@ -22,7 +22,6 @@ jobs:
         env:
           TS_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
-          $ErrorActionPreference = 'SilentlyContinue'
           curl.exe -L -s -o ts.msi https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi
           Start-Process msiexec.exe -ArgumentList "/i ts.msi /quiet /norestart" -Wait
           Start-Sleep -Seconds 4
@@ -34,12 +33,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $ErrorActionPreference = 'SilentlyContinue'
           net user Administrator /active:yes | Out-Null
           net user Administrator "AliCloudPC@2026" | Out-Null
           net user runneradmin "AliCloudPC@2026" | Out-Null
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f | Out-Null
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f | Out-Null
+          New-NetFirewallRule -DisplayName "RDP-TCP-3389" -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "RDP-UDP-3389" -Direction Inbound -Protocol UDP -LocalPort 3389 -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
           netsh advfirewall firewall set rule group="remote desktop" new enable=Yes | Out-Null
           Set-Service -Name TermService -StartupType Automatic
           Restart-Service -Name TermService -Force
