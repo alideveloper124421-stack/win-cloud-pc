@@ -28,7 +28,7 @@ jobs:
           & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TAILSCALE_AUTH_KEY" --hostname="github-cloud-pc" --unattended
           Start-Sleep -Seconds 5
 
-      - name: Setup RustDesk with Direct IP
+      - name: Setup RustDesk Service
         shell: powershell
         env:
           RUSTDESK_PASSWORD: ${{ secrets.RUSTDESK_PASSWORD }}
@@ -37,38 +37,32 @@ jobs:
           New-NetFirewallRule -DisplayName "RustDeskTCP" -Direction Inbound -Protocol TCP -LocalPort 21115-21119 -Action Allow -ErrorAction SilentlyContinue | Out-Null
           New-NetFirewallRule -DisplayName "RustDeskUDP" -Direction Inbound -Protocol UDP -LocalPort 21116 -Action Allow -ErrorAction SilentlyContinue | Out-Null
           $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/rustdesk/rustdesk/releases/latest" -Headers @{"User-Agent"="PowerShell"}
-          $asset = $rel.assets | Where-Object { $_.name -like "*x86_64.exe" } | Select-Object -First 1
-          curl.exe -L -s -o rustdesk.exe $asset.browser_download_url
-          Start-Process -FilePath ".\rustdesk.exe" -ArgumentList "--silent-install" -Wait
-          Start-Sleep -Seconds 8
+          $msi = $rel.assets | Where-Object { $_.name -like "*x86_64.msi" } | Select-Object -First 1
+          if ($msi) {
+            curl.exe -L -s -o rustdesk.msi $msi.browser_download_url
+            Start-Process msiexec.exe -ArgumentList "/i rustdesk.msi /qn /norestart" -Wait
+          } else {
+            $exe = $rel.assets | Where-Object { $_.name -like "*x86_64.exe" } | Select-Object -First 1
+            curl.exe -L -s -o rustdesk.exe $exe.browser_download_url
+            $p = Start-Process -FilePath ".\rustdesk.exe" -ArgumentList "--silent-install" -PassThru
+            $p | Wait-Process -Timeout 45 -ErrorAction SilentlyContinue
+          }
+          Start-Sleep -Seconds 5
           $rdExe = "C:\Program Files\RustDesk\rustdesk.exe"
-          if (-not (Test-Path $rdExe)) { $rdExe = ".\rustdesk.exe" }
-          & $rdExe --password "$env:RUSTDESK_PASSWORD"
-          Start-Sleep -Seconds 3
           $configs = @(
             "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml",
             "$env:APPDATA\RustDesk\config\RustDesk2.toml"
           )
+          $tomlData = "direct-server = 'Y'`r`nverification-method = 'use-permanent-password'`r`n"
           foreach ($cfg in $configs) {
             $dir = Split-Path $cfg
             if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            if (Test-Path $cfg) {
-              $txt = Get-Content $cfg -Raw
-              if ($txt -match "direct-server") {
-                $txt = $txt -replace "direct-server\s*=\s*'[^']*'", "direct-server = 'Y'"
-              } else {
-                $txt = "direct-server = 'Y'`r`n" + $txt
-              }
-              Set-Content -Path $cfg -Value $txt -Encoding ASCII
-            } else {
-              Set-Content -Path $cfg -Value "direct-server = 'Y'`r`n" -Encoding ASCII
-            }
+            Set-Content -Path $cfg -Value $tomlData -Encoding ASCII
           }
           Get-Service *rustdesk* -ErrorAction SilentlyContinue | Restart-Service -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3
-          Start-Process -FilePath $rdExe
           Start-Sleep -Seconds 5
           & $rdExe --password "$env:RUSTDESK_PASSWORD"
+          Start-Sleep -Seconds 3
           $rdId = (& $rdExe --get-id).Trim()
           $tsip = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
