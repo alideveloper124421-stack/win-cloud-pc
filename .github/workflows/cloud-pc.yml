@@ -33,11 +33,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          net user Administrator /active:yes | Out-Null
-          net user Administrator "AliCloudPC@2026" | Out-Null
-          net user runneradmin "AliCloudPC@2026" | Out-Null
+          $secPass = ConvertTo-SecureString "AliCloudPC@2026" -AsPlainText -Force
+          New-LocalUser -Name "cloudpc" -Password $secPass -FullName "Cloud PC" -PasswordNeverExpires -AccountNeverExpires -ErrorAction SilentlyContinue | Out-Null
+          Set-LocalUser -Name "cloudpc" -Password $secPass -PasswordNeverExpires $true -ErrorAction SilentlyContinue | Out-Null
+          Add-LocalGroupMember -Group "Administrators" -Member "cloudpc" -ErrorAction SilentlyContinue | Out-Null
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "cloudpc" -ErrorAction SilentlyContinue | Out-Null
+          Set-LocalUser -Name "runneradmin" -Password $secPass -ErrorAction SilentlyContinue | Out-Null
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "runneradmin" -ErrorAction SilentlyContinue | Out-Null
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v ForceGuest /t REG_DWORD /d 0 /f | Out-Null
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f | Out-Null
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f | Out-Null
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 1 /f | Out-Null
+          reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v UserAuthentication /t REG_DWORD /d 0 /f | Out-Null
+          reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v fPromptForPassword /t REG_DWORD /d 0 /f | Out-Null
           New-NetFirewallRule -DisplayName "RDP-TCP-3389" -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
           New-NetFirewallRule -DisplayName "RDP-UDP-3389" -Direction Inbound -Protocol UDP -LocalPort 3389 -Action Allow -Profile Any -ErrorAction SilentlyContinue | Out-Null
           netsh advfirewall firewall set rule group="remote desktop" new enable=Yes | Out-Null
