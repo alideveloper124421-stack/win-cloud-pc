@@ -1,10 +1,10 @@
-name: Cloud PC - Windows 2022
+name: Cloud PC - Windows RDP
 
 on:
   workflow_dispatch:
     inputs:
       duration:
-        description: 'Session duration in minutes (max 350)'
+        description: 'Session minutes'
         required: true
         default: '180'
 
@@ -13,64 +13,37 @@ permissions:
   issues: write
 
 jobs:
-  cloud-pc:
+  rdp-pc:
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
-      - name: Setup Tailscale
+      - name: Connect Tailscale
         shell: powershell
         env:
-          TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+          TS_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
-          curl.exe -L -s -o tailscale.msi https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi
-          Start-Process msiexec.exe -ArgumentList "/i tailscale.msi /quiet /norestart" -Wait
-          Start-Sleep -Seconds 5
-          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TAILSCALE_AUTH_KEY" --hostname="github-cloud-pc" --unattended
-          Start-Sleep -Seconds 5
+          curl.exe -L -s -o ts.msi https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi
+          Start-Process msiexec.exe -ArgumentList "/i ts.msi /quiet /norestart" -Wait
+          Start-Sleep -Seconds 4
+          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TS_KEY" --hostname="github-rdp-pc" --unattended
+          Start-Sleep -Seconds 4
 
-      - name: Setup RustDesk Service
+      - name: Enable Built-in RDP
         shell: powershell
         env:
-          RUSTDESK_PASSWORD: ${{ secrets.RUSTDESK_PASSWORD }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          New-NetFirewallRule -DisplayName "RustDeskTCP" -Direction Inbound -Protocol TCP -LocalPort 21115-21119 -Action Allow -ErrorAction SilentlyContinue | Out-Null
-          New-NetFirewallRule -DisplayName "RustDeskUDP" -Direction Inbound -Protocol UDP -LocalPort 21116 -Action Allow -ErrorAction SilentlyContinue | Out-Null
-          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/rustdesk/rustdesk/releases/latest" -Headers @{"User-Agent"="PowerShell"}
-          $msi = $rel.assets | Where-Object { $_.name -like "*x86_64.msi" } | Select-Object -First 1
-          if ($msi) {
-            curl.exe -L -s -o rustdesk.msi $msi.browser_download_url
-            Start-Process msiexec.exe -ArgumentList "/i rustdesk.msi /qn /norestart" -Wait
-          } else {
-            $exe = $rel.assets | Where-Object { $_.name -like "*x86_64.exe" } | Select-Object -First 1
-            curl.exe -L -s -o rustdesk.exe $exe.browser_download_url
-            $p = Start-Process -FilePath ".\rustdesk.exe" -ArgumentList "--silent-install" -PassThru
-            $p | Wait-Process -Timeout 45 -ErrorAction SilentlyContinue
-          }
-          Start-Sleep -Seconds 5
-          $rdExe = "C:\Program Files\RustDesk\rustdesk.exe"
-          $configs = @(
-            "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml",
-            "$env:APPDATA\RustDesk\config\RustDesk2.toml"
-          )
-          $tomlData = "direct-server = 'Y'`r`nverification-method = 'use-permanent-password'`r`n"
-          foreach ($cfg in $configs) {
-            $dir = Split-Path $cfg
-            if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-            Set-Content -Path $cfg -Value $tomlData -Encoding ASCII
-          }
-          Get-Service *rustdesk* -ErrorAction SilentlyContinue | Restart-Service -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 5
-          & $rdExe --password "$env:RUSTDESK_PASSWORD"
-          Start-Sleep -Seconds 3
-          $rdId = (& $rdExe --get-id).Trim()
-          $tsip = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
+          net user Administrator /active:yes
+          net user Administrator "AliCloudPC@2026"
+          net user runneradmin "AliCloudPC@2026"
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f
+          reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f
+          netsh advfirewall firewall set rule group="remote desktop" new enable=Yes
+          net start TermService
+          $ip = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" }
-          $bdy = @{ title = "RDP Ready"; body = "IP:$tsip ID:$rdId" } | ConvertTo-Json
+          $bdy = @{ title = "Windows RDP Ready"; body = "IP:$ip" } | ConvertTo-Json
           Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/issues" -Method Post -Headers $hdr -Body $bdy -ContentType "application/json" | Out-Null
-          $mins = [int]"${{ github.event.inputs.duration }}"
-          if ($mins -le 0) { $mins = 180 }
-          $end = (Get-Date).AddMinutes($mins)
-          while ((Get-Date) -lt $end) {
-            Start-Sleep -Seconds 300
-          }
+          $m = [int]"${{ github.event.inputs.duration }}"
+          if ($m -le 0) { $m = 180 }
+          Start-Sleep -Seconds ($m * 60)
