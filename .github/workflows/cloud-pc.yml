@@ -33,15 +33,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          net accounts /minpwlen:4 /maxpwage:unlimited /minpwage:0 /uniquepw:0
-          net user cloudpc /delete 2>$null
-          $secPass = ConvertTo-SecureString "P@kistan#9922!" -AsPlainText -Force
+          $secPass = ConvertTo-SecureString "PakCloud@2026#99" -AsPlainText -Force
           New-LocalUser -Name "cloudpc" -Password $secPass -FullName "Cloud PC" -PasswordNeverExpires -AccountNeverExpires
           Add-LocalGroupMember -Group "Administrators" -Member "cloudpc"
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "cloudpc"
           Add-Type -AssemblyName System.DirectoryServices.AccountManagement
           $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
-          $ok = $ctx.ValidateCredentials("cloudpc", "P@kistan#9922!")
+          $ok = $ctx.ValidateCredentials("cloudpc", "PakCloud@2026#99")
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v LmCompatibilityLevel /t REG_DWORD /d 3 /f | Out-Null
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f | Out-Null
           reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 1 /f | Out-Null
