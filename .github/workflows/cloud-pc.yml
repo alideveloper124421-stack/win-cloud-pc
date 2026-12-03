@@ -1,0 +1,60 @@
+name: Cloud PC - Windows 2022
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: 'Session duration in minutes (max 350)'
+        required: true
+        default: '180'
+
+jobs:
+  cloud-pc:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - name: Setup Tailscale
+        shell: powershell
+        env:
+          TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+        run: |
+          curl.exe -L -s -o tailscale.msi https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi
+          Start-Process msiexec.exe -ArgumentList "/i tailscale.msi /quiet /norestart" -Wait
+          Start-Sleep -Seconds 5
+          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TAILSCALE_AUTH_KEY" --hostname="github-cloud-pc" --unattended
+          Start-Sleep -Seconds 5
+          $tsip = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
+          Write-Host "TAILSCALE_IP: $tsip"
+
+      - name: Setup RustDesk and Start Session
+        shell: powershell
+        env:
+          RUSTDESK_PASSWORD: ${{ secrets.RUSTDESK_PASSWORD }}
+        run: |
+          New-NetFirewallRule -DisplayName "RustDeskTCP" -Direction Inbound -Protocol TCP -LocalPort 21115-21119 -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          New-NetFirewallRule -DisplayName "RustDeskUDP" -Direction Inbound -Protocol UDP -LocalPort 21116 -Action Allow -ErrorAction SilentlyContinue | Out-Null
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/rustdesk/rustdesk/releases/latest" -Headers @{"User-Agent"="PowerShell"}
+          $asset = $rel.assets | Where-Object { $_.name -like "*x86_64.exe" } | Select-Object -First 1
+          curl.exe -L -s -o rustdesk.exe $asset.browser_download_url
+          Start-Process -FilePath ".\rustdesk.exe" -ArgumentList "--silent-install" -Wait
+          Start-Sleep -Seconds 8
+          $rdExe = "C:\Program Files\RustDesk\rustdesk.exe"
+          if (-not (Test-Path $rdExe)) { $rdExe = ".\rustdesk.exe" }
+          Start-Process -FilePath $rdExe
+          Start-Sleep -Seconds 5
+          & $rdExe --password "$env:RUSTDESK_PASSWORD"
+          Start-Sleep -Seconds 3
+          $rdId = (& $rdExe --get-id).Trim()
+          $tsip = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
+          Write-Host "=== CLOUD PC READY ==="
+          Write-Host "DIRECT_IP: $tsip"
+          Write-Host "RUSTDESK_ID: $rdId"
+          Write-Host "=== CONNECT NOW ==="
+          $mins = [int]"${{ github.event.inputs.duration }}"
+          if ($mins -le 0) { $mins = 180 }
+          $end = (Get-Date).AddMinutes($mins)
+          while ((Get-Date) -lt $end) {
+            $rem = [math]::Round(($end - (Get-Date)).TotalMinutes)
+            Write-Host "Session active - $rem mins remaining (IP: $tsip | ID: $rdId)"
+            Start-Sleep -Seconds 300
+          }
